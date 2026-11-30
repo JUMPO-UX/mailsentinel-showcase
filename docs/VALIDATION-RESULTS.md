@@ -41,7 +41,7 @@ No figures are extrapolated or synthetic. Account IDs, ARNs, hostnames, bucket n
 | Test case | Live AWS HTTP status / outcome |
 | --- | --- |
 | Unauthenticated `GET /api/v1/domains` | **`401 Unauthorized`** |
-| `tenant-beta` `GET /api/v1/domains` (while `tenant-alpha` owns 2 domains) | **`200 OK` — `0` domains returned** |
+| `tenant-beta` `GET /api/v1/domains` (while `tenant-alpha` owns 2 domains) | **`200 OK` (`0` domains returned)** |
 | `tenant-beta` `GET /api/v1/domains/{alpha_domain_id}` | **`404 Not Found`** |
 | `tenant-beta` `POST /api/v1/domains/{alpha_domain_id}/scans` | **`404 Not Found`** |
 | `tenant-beta` `DELETE /api/v1/domains/{alpha_domain_id}` | **`404 Not Found`** |
@@ -64,6 +64,14 @@ No figures are extrapolated or synthetic. Account IDs, ARNs, hostnames, bucket n
 - **DynamoDB persistence:** Verified **`16`** `FINDING#...` items plus `META`, `USER#...`, `DOMAIN#...`, `DOMAINNAME#...`, `SCAN#...`, `QUOTA#SCAN#...`, and `AUDIT#...` items all isolated under `pk = TENANT#tenant-alpha`.
 - **CloudWatch Logs (task rev 6 stream):** **`0`** `dns_scan_failure` events and **`0`** leaked Bearer tokens, JWTs, passwords, or secrets.
 
+### Live console UI captures
+
+Captured from the live React console authenticated via Cognito Hosted UI (`OAuth2 PKCE S256`) against the `eu-west-3` ALB and ECS Fargate API (`Demo Alpha Org`, two live scanned domains, 16 persisted findings), with all image metadata and EXIF chunks stripped:
+
+- [`screenshots/dashboard-live.png`](../screenshots/dashboard-live.png): Dashboard summary (`2` domains, average score `70`, `3` scans, findings breakdown by status).
+- [`screenshots/findings-live.png`](../screenshots/findings-live.png): Per-control findings table across SPF, DKIM, DMARC, MX, MTA-STS, TLS-RPT, DNSSEC, and CAA.
+- [`screenshots/recommendations-live.png`](../screenshots/recommendations-live.png): Remediation guidance for failed and warning SPF and DNSSEC findings.
+
 ## 2. Hosted GitHub Actions DevSecOps CI (`11/11` jobs green in `63s`)
 
 Executed on the exact commit rolled out to ECS Fargate task revision 6 (`11/11` jobs succeeded, wall time `63s`):
@@ -84,13 +92,13 @@ Executed on the exact commit rolled out to ECS Fargate task revision 6 (`11/11` 
 
 ## 3. Two real bugs caught during live AWS deployment
 
-### Bug 1 — Terraform / AWS ECS orphan target group (`InvalidParameterException`)
+### Bug 1: Terraform / AWS ECS orphan target group (`InvalidParameterException`)
 
 - **Symptom during live `terraform apply`:** With `acm_certificate_arn = ""` for initial bootstrap, AWS ECS rejected `CreateService` (HTTP 400 `InvalidParameterException: The target group ... does not have an associated load balancer`), even with `ecs_desired_count = 0`.
 - **Root cause:** When `acm_certificate_arn == ""`, port 80 is strictly redirect-only (`301` to 443) and `aws_lb_listener.https` has `count = 0`, leaving `aws_lb_target_group.api` unassociated with any ALB listener. Furthermore, AWS ECS rejects a non-null `health_check_grace_period_seconds` when no `load_balancer` block is configured.
 - **Fix & regression guard:** Replaced unconditional `load_balancer` with `dynamic "load_balancer"` gated on `var.acm_certificate_arn != ""`, gated `health_check_grace_period_seconds` on the same condition (`null` when omitted), kept explicit `depends_on` on all ALB listeners, and added `test_ecs_service_attaches_load_balancer_only_when_https_listener_exists` to `.github/scripts/tests/test_contracts.py`. See [`excerpts/terraform/ecs_hardened_service.tf`](../excerpts/terraform/ecs_hardened_service.tf).
 
-### Bug 2 — Runtime `dnspython` `max_size` kwarg (`TypeError`)
+### Bug 2: Runtime `dnspython` `max_size` kwarg (`TypeError`)
 
 - **Symptom during first live Fargate DNS scan:** `POST /api/v1/domains/{id}/scans` returned `201` and recorded quota + audit entries in DynamoDB, but completed with `scan_status: "failed"`, `score: null`, `findings_count: 0`, and emitted a structured `dns_scan_failure` event in CloudWatch Logs.
 - **Root cause:** `DnspythonResolver._exchange()` called `dns.query.udp(query, nameserver, timeout=timeout, max_size=self.max_response_bytes)`. The pinned `dnspython` version does not accept a `max_size` parameter on `dns.query.udp`. Because offline unit tests injected a fake `query_udp` callback, the real `dnspython` call signature was never exercised until live Fargate execution.
