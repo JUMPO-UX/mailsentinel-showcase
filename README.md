@@ -6,8 +6,7 @@ mail path or storing email content.
 
 This repository is a public showcase extracted from a private codebase, with the full source
 available on request. My daily professional cloud is Microsoft Azure, and I built this project
-as a personal hands-on AWS security engineering exercise. It was built with AI coding assistants,
-with all design and security decisions reviewed and owned by me.
+as a personal hands-on AWS security engineering exercise.
 
 ## Architecture
 
